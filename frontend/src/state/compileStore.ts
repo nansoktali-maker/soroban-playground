@@ -1,4 +1,7 @@
 import { create } from 'zustand';
+import { classifyError, truncateMessage, type CompileError, type CompileErrorType } from '@/utils/compileErrors';
+
+export type { CompileErrorType, CompileError };
 
 export interface CompileProgressState {
   isCompiling: boolean;
@@ -9,7 +12,7 @@ export interface CompileProgressState {
   maxWorkers: number;
   queueLength: number;
   estimatedWaitTimeMs: number;
-  // Setters
+  error: CompileError | null;
   startCompile: () => void;
   updateProgress: (payload: {
     status?: string;
@@ -21,9 +24,15 @@ export interface CompileProgressState {
     estimatedWaitTimeMs?: number;
   }) => void;
   successCompile: (msg?: string) => void;
-  failCompile: (errorMsg: string) => void;
+  failCompile: (errorMsg: string, errorType?: CompileErrorType) => void;
   reset: () => void;
+  retryCompile: () => void;
 }
+
+export const selectIsCompiling = (state: CompileProgressState) => state.isCompiling;
+export const selectStatus = (state: CompileProgressState) => state.status;
+export const selectProgress = (state: CompileProgressState) => state.progress;
+export const selectError = (state: CompileProgressState) => state.error;
 
 export const useCompileStore = create<CompileProgressState>((set) => ({
   isCompiling: false,
@@ -34,12 +43,14 @@ export const useCompileStore = create<CompileProgressState>((set) => ({
   maxWorkers: 4,
   queueLength: 0,
   estimatedWaitTimeMs: 0,
+  error: null,
 
   startCompile: () => set({
     isCompiling: true,
     status: 'queued',
     message: 'Queuing compilation...',
     progress: 0,
+    error: null,
   }),
 
   updateProgress: (payload) => set((state) => {
@@ -68,13 +79,19 @@ export const useCompileStore = create<CompileProgressState>((set) => ({
     status: 'success',
     message: msg ?? 'Compiled successfully.',
     progress: 100,
+    error: null,
   }),
 
-  failCompile: (errorMsg) => set({
-    isCompiling: false,
-    status: 'failed',
-    message: errorMsg,
-    progress: 0,
+  failCompile: (errorMsg, errorType) => set((state) => {
+    const safeMsg = truncateMessage(errorMsg || 'An unknown compilation error occurred.');
+    const classified = errorType ? { type: errorType, retryable: errorType !== 'compilation' } : classifyError(safeMsg);
+    return {
+      isCompiling: false,
+      status: 'failed',
+      message: safeMsg,
+      progress: state.progress > 0 ? state.progress : 0,
+      error: { message: safeMsg, ...classified },
+    };
   }),
 
   reset: () => set({
@@ -86,5 +103,14 @@ export const useCompileStore = create<CompileProgressState>((set) => ({
     maxWorkers: 4,
     queueLength: 0,
     estimatedWaitTimeMs: 0,
+    error: null,
   }),
+
+  retryCompile: () => set((state) => ({
+    isCompiling: true,
+    status: 'queued',
+    message: 'Retrying compilation...',
+    progress: state.progress > 0 ? state.progress : 0,
+    error: null,
+  })),
 }));
